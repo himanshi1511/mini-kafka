@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mini Kafka</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: system-ui, sans-serif; background: #0f1117; color: #e1e4e8; min-height: 100vh; }
+header { padding: 1rem 1.5rem; border-bottom: 1px solid #30363d; display: flex; align-items: center; gap: 0.75rem; }
+header h1 { font-size: 1.1rem; color: #58a6ff; }
+header span { font-size: 0.75rem; color: #8b949e; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; padding: 1rem; }
+.card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 1rem; }
+.card h2 { font-size: 0.75rem; color: #8b949e; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 0.75rem; }
+.field { margin-top: 0.5rem; }
+.field label { display: block; font-size: 0.78rem; color: #8b949e; margin-bottom: 0.2rem; }
+input, textarea { background: #0d1117; border: 1px solid #30363d; color: #e1e4e8; border-radius: 4px; padding: 0.38rem 0.6rem; font-size: 0.875rem; width: 100%; font-family: inherit; }
+input:focus, textarea:focus { outline: none; border-color: #58a6ff; }
+input[type=number] { width: 90px; }
+.row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.6rem; }
+button { background: #238636; color: #fff; border: none; border-radius: 4px; padding: 0.38rem 0.85rem; font-size: 0.82rem; cursor: pointer; white-space: nowrap; }
+button:hover { background: #2ea043; }
+button.sec { background: #21262d; border: 1px solid #30363d; color: #e1e4e8; }
+button.sec:hover { background: #30363d; }
+button.stop { background: #da3633; }
+button.stop:hover { background: #f85149; }
+.tags { display: flex; flex-wrap: wrap; gap: 0.4rem; min-height: 1.6rem; }
+.tag { background: #1f6feb22; border: 1px solid #1f6feb55; color: #58a6ff; border-radius: 12px; padding: 0.2rem 0.65rem; font-size: 0.78rem; cursor: pointer; }
+.tag:hover { background: #1f6feb44; }
+.status { font-size: 0.78rem; margin-top: 0.5rem; min-height: 1.2em; color: #8b949e; }
+.ok  { color: #3fb950; }
+.err { color: #f85149; }
+.wait { color: #d29922; }
+.log { background: #0d1117; border: 1px solid #30363d; border-radius: 4px; padding: 0.5rem 0.75rem; margin-top: 0.6rem; max-height: 220px; overflow-y: auto; font-family: monospace; font-size: 0.8rem; }
+.entry { padding: 0.18rem 0; border-bottom: 1px solid #21262d22; }
+.entry:last-child { border-bottom: none; }
+.off { color: #58a6ff; margin-right: 0.5rem; }
+.msg { color: #7ee787; word-break: break-all; }
+.empty { color: #484f58; font-style: italic; }
+.wide { grid-column: span 2; }
+@media (max-width: 660px) { .grid { grid-template-columns: 1fr; } .wide { grid-column: span 1; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Mini Kafka</h1>
+  <span>Dashboard</span>
+</header>
+
+<div class="grid">
+
+  <!-- TOPICS -->
+  <div class="card">
+    <h2>Topics</h2>
+    <div class="tags" id="topic-tags"><span class="empty">loading…</span></div>
+    <div class="field"><label>Name</label><input id="t-name" placeholder="orders"></div>
+    <div class="field"><label>Partitions</label><input id="t-parts" type="number" value="1" min="1"></div>
+    <div class="row">
+      <button onclick="createTopic()">Create</button>
+      <button class="sec" onclick="loadTopics()">Refresh</button>
+    </div>
+    <div class="status" id="t-status"></div>
+  </div>
+
+  <!-- PRODUCE -->
+  <div class="card">
+    <h2>Produce</h2>
+    <div class="field"><label>Topic</label><input id="p-topic" placeholder="orders"></div>
+    <div class="field"><label>Partition</label><input id="p-part" type="number" value="0" min="0"></div>
+    <div class="field"><label>Message</label><textarea id="p-msg" rows="3" placeholder="your message…"></textarea></div>
+    <div class="row"><button onclick="produce()">Send Message</button></div>
+    <div class="status" id="p-status"></div>
+  </div>
+
+  <!-- CONSUME -->
+  <div class="card wide">
+    <h2>Consume</h2>
+    <div style="display:flex;gap:0.75rem;flex-wrap:wrap">
+      <div class="field" style="flex:1;min-width:140px"><label>Topic</label><input id="c-topic" placeholder="orders"></div>
+      <div class="field"><label>Partition</label><input id="c-part" type="number" value="0" min="0"></div>
+      <div class="field"><label>Offset</label><input id="c-off" type="number" value="0" min="0"></div>
+    </div>
+    <div class="row">
+      <button onclick="fetchOne()">Fetch Now</button>
+      <button class="sec" onclick="fetchAll()">Fetch All</button>
+      <button class="sec" id="poll-btn" onclick="longPoll()">Long-poll</button>
+      <button class="stop" id="stop-btn" onclick="stopPoll()" style="display:none">Stop</button>
+    </div>
+    <div class="status" id="c-status"></div>
+    <div class="log" id="c-log"><span class="empty">Messages appear here…</span></div>
+  </div>
+
+  <!-- OFFSETS -->
+  <div class="card wide">
+    <h2>Consumer Group Offsets</h2>
+    <div style="display:flex;gap:0.75rem;flex-wrap:wrap">
+      <div class="field" style="flex:1;min-width:140px"><label>Group</label><input id="g-grp" placeholder="myservice"></div>
+      <div class="field" style="flex:1;min-width:140px"><label>Topic</label><input id="g-topic" placeholder="orders"></div>
+      <div class="field"><label>Partition</label><input id="g-part" type="number" value="0" min="0"></div>
+      <div class="field"><label>Offset to commit</label><input id="g-off" type="number" value="0" min="0"></div>
+    </div>
+    <div class="row">
+      <button onclick="getOffset()">Get Offset</button>
+      <button onclick="commitOffset()">Commit Offset</button>
+    </div>
+    <div class="status" id="g-status"></div>
+  </div>
+
+</div>
+
+<script>
+let abortCtrl = null;
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function status(id, msg, kind) {
+  const el = document.getElementById(id);
+  el.textContent = msg;
+  el.className = 'status ' + (kind || '');
+}
+
+function logMsg(offset, msg) {
+  const log = document.getElementById('c-log');
+  if (log.querySelector('.empty')) log.innerHTML = '';
+  const d = document.createElement('div');
+  d.className = 'entry';
+  d.innerHTML = `<span class="off">#${offset}</span><span class="msg">${esc(msg)}</span>`;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+
+// ── topics ────────────────────────────────────────────────────────────────────
+
+async function loadTopics() {
+  try {
+    const r = await fetch('/topics');
+    const d = await r.json();
+    const box = document.getElementById('topic-tags');
+    box.innerHTML = '';
+    const topics = d.topics || [];
+    if (topics.length === 0) {
+      box.innerHTML = '<span class="empty">No topics yet</span>';
+      return;
+    }
+    topics.forEach(t => {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = t;
+      tag.title = 'Click to fill inputs';
+      tag.onclick = () => {
+        ['p-topic','c-topic','g-topic'].forEach(id => document.getElementById(id).value = t);
+      };
+      box.appendChild(tag);
+    });
+  } catch {
+    document.getElementById('topic-tags').innerHTML = '<span style="color:#f85149;font-size:0.8rem">Failed to load topics</span>';
+  }
+}
+
+async function createTopic() {
+  const name = document.getElementById('t-name').value.trim();
+  const partitions = parseInt(document.getElementById('t-parts').value) || 1;
+  if (!name) { status('t-status','Name is required','err'); return; }
+  try {
+    const r = await fetch('/topics', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({name, partitions})
+    });
+    const text = await r.text();
+    if (r.ok) {
+      status('t-status', `"${name}" created with ${partitions} partition(s)`, 'ok');
+      document.getElementById('t-name').value = '';
+      loadTopics();
+    } else {
+      status('t-status', text.trim(), 'err');
+    }
+  } catch { status('t-status','Request failed','err'); }
+}
+
+// ── produce ───────────────────────────────────────────────────────────────────
+
+async function produce() {
+  const topic     = document.getElementById('p-topic').value.trim();
+  const partition = parseInt(document.getElementById('p-part').value) || 0;
+  const message   = document.getElementById('p-msg').value.trim();
+  if (!topic || !message) { status('p-status','Topic and message are required','err'); return; }
+  try {
+    const r = await fetch('/produce', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({topic, partition, message})
+    });
+    const d = await r.json();
+    if (r.ok) {
+      status('p-status', `Sent → offset ${d.offset} (${topic}/${partition})`, 'ok');
+      document.getElementById('p-msg').value = '';
+    } else {
+      status('p-status', JSON.stringify(d), 'err');
+    }
+  } catch { status('p-status','Request failed','err'); }
+}
+
+// ── consume ───────────────────────────────────────────────────────────────────
+
+function consumeURL(offset, wait) {
+  const topic = document.getElementById('c-topic').value.trim();
+  const part  = parseInt(document.getElementById('c-part').value) || 0;
+  return `/consume?topic=${encodeURIComponent(topic)}&partition=${part}&offset=${offset}${wait?'&wait=true':''}`;
+}
+
+async function fetchOne() {
+  const topic = document.getElementById('c-topic').value.trim();
+  if (!topic) { status('c-status','Topic is required','err'); return; }
+  const offset = parseInt(document.getElementById('c-off').value) || 0;
+  try {
+    const r = await fetch(consumeURL(offset, false));
+    if (r.ok) {
+      const d = await r.json();
+      logMsg(d.offset, d.message);
+      document.getElementById('c-off').value = d.offset + 1;
+      status('c-status', `Got offset ${d.offset}`, 'ok');
+    } else {
+      status('c-status', (await r.text()).trim(), 'err');
+    }
+  } catch { status('c-status','Request failed','err'); }
+}
+
+async function fetchAll() {
+  const topic = document.getElementById('c-topic').value.trim();
+  if (!topic) { status('c-status','Topic is required','err'); return; }
+  let offset = parseInt(document.getElementById('c-off').value) || 0;
+  let count = 0;
+  while (true) {
+    try {
+      const r = await fetch(consumeURL(offset, false));
+      if (!r.ok) break;
+      const d = await r.json();
+      logMsg(d.offset, d.message);
+      offset++; count++;
+    } catch { break; }
+  }
+  document.getElementById('c-off').value = offset;
+  status('c-status', count > 0 ? `Fetched ${count} message(s)` : 'No more messages at this offset', count > 0 ? 'ok' : '');
+}
+
+async function longPoll() {
+  const topic = document.getElementById('c-topic').value.trim();
+  if (!topic) { status('c-status','Topic is required','err'); return; }
+
+  abortCtrl = new AbortController();
+  document.getElementById('poll-btn').style.display = 'none';
+  document.getElementById('stop-btn').style.display = '';
+
+  const offset = parseInt(document.getElementById('c-off').value) || 0;
+  status('c-status', `Waiting for offset ${offset}…`, 'wait');
+
+  try {
+    const r = await fetch(consumeURL(offset, true), {signal: abortCtrl.signal});
+    if (r.ok) {
+      const d = await r.json();
+      logMsg(d.offset, d.message);
+      document.getElementById('c-off').value = d.offset + 1;
+      status('c-status', `Got offset ${d.offset}`, 'ok');
+    } else {
+      status('c-status', (await r.text()).trim(), 'err');
+    }
+  } catch(e) {
+    if (e.name === 'AbortError') status('c-status','Stopped','');
+    else status('c-status','Request failed','err');
+  } finally {
+    document.getElementById('poll-btn').style.display = '';
+    document.getElementById('stop-btn').style.display = 'none';
+  }
+}
+
+function stopPoll() {
+  if (abortCtrl) abortCtrl.abort();
+}
+
+// ── offsets ───────────────────────────────────────────────────────────────────
+
+async function getOffset() {
+  const group = document.getElementById('g-grp').value.trim();
+  const topic = document.getElementById('g-topic').value.trim();
+  const part  = parseInt(document.getElementById('g-part').value) || 0;
+  if (!group || !topic) { status('g-status','Group and topic are required','err'); return; }
+  try {
+    const r = await fetch(`/offset?group=${encodeURIComponent(group)}&topic=${encodeURIComponent(topic)}&partition=${part}`);
+    const d = await r.json();
+    status('g-status', `"${group}" committed offset: ${d.offset}`, 'ok');
+    document.getElementById('g-off').value = d.offset;
+  } catch { status('g-status','Request failed','err'); }
+}
+
+async function commitOffset() {
+  const group  = document.getElementById('g-grp').value.trim();
+  const topic  = document.getElementById('g-topic').value.trim();
+  const partition = parseInt(document.getElementById('g-part').value) || 0;
+  const offset = parseInt(document.getElementById('g-off').value) || 0;
+  if (!group || !topic) { status('g-status','Group and topic are required','err'); return; }
+  try {
+    const r = await fetch('/offset', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({group, topic, partition, offset})
+    });
+    if (r.ok) status('g-status', `Committed offset ${offset} for "${group}"`, 'ok');
+    else status('g-status', (await r.text()).trim(), 'err');
+  } catch { status('g-status','Request failed','err'); }
+}
+
+// ── init ──────────────────────────────────────────────────────────────────────
+loadTopics();
+</script>
+</body>
+</html>
